@@ -100,3 +100,27 @@ test('a URL with no preceding EXTINF is still kept, with a generated name', () =
   assert.match(channels[0].name, /^Channel \d+$/);
   assert.equal(channels[0].url, 'http://example.com/bare.m3u8');
 });
+
+// Playlists come from third-party providers. Lines split on \r?\n, so a bare CR or a
+// NUL inside one survived into httpReferrer/httpUserAgent — and from there into
+// ffmpeg's -headers argument for every scheduled recording of that channel.
+test('header values from a playlist cannot carry a line break or NUL', () => {
+  const injected = 'https://ok.example/\rX-Injected: from-playlist';
+  const channels = parseM3U(
+    [
+      '#EXTM3U',
+      `#EXTINF:-1 http-referrer="${injected}" http-user-agent="UA\u0000x",Attribute form`,
+      'http://example.com/a.m3u8',
+      '#EXTINF:-1,Option form',
+      `#EXTVLCOPT:http-referrer=${injected}`,
+      '#EXTVLCOPT:http-user-agent=UA\u0000x',
+      'http://example.com/b.m3u8',
+    ].join('\n'),
+  );
+
+  assert.equal(channels.length, 2);
+  for (const channel of channels) {
+    assert.equal(channel.httpReferrer, 'https://ok.example/X-Injected: from-playlist', channel.name);
+    assert.equal(channel.httpUserAgent, 'UAx', channel.name);
+  }
+});

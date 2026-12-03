@@ -3,6 +3,7 @@ import { programmeInWindow, canScheduleProgramme } from '@shared/epg-time.js';
 export { programmeInWindow, canScheduleProgramme };
 import { normalizeName, programmeAiringKey } from '@shared/normalize.js';
 import { resolveGuideChannel, guideNameIndex } from '@shared/epg-resolution.js';
+import { supportsCatchup } from './catchup';
 
 export function findNowNext(programmes = [], at = new Date()) {
   if (!programmes || !programmes.length) return { now: null, next: null };
@@ -59,6 +60,53 @@ export function isProgrammeScheduled(recordings = [], channelName, programme) {
       recording.title === programme.title &&
       Math.abs(Date.parse(recording.start) - programmeStart) < SCHEDULE_MATCH_WINDOW_MS
   );
+}
+
+const MS_PER_MINUTE = 60_000;
+
+// The scheduler request for one airing, padded on both sides. Streams that only answer a
+// specific agent/referer need them at capture time too, exactly as record-now sends them.
+export function recordingRequest(channel, programme, padding) {
+  return {
+    channelId: channel.id,
+    channelName: channel.name,
+    channelLogo: channel.logo,
+    url: channel.url,
+    title: programme.title,
+    httpUserAgent: channel.httpUserAgent || '',
+    httpReferrer: channel.httpReferrer || '',
+    start: new Date(Date.parse(programme.start) - padding.before * MS_PER_MINUTE).toISOString(),
+    end: new Date(Date.parse(programme.stop) + padding.after * MS_PER_MINUTE).toISOString(),
+  };
+}
+
+export const PROGRAMME_ACTION = Object.freeze({
+  WATCH_LIVE: 'watch-live',
+  WATCH_ARCHIVE: 'watch-archive',
+  SHOW_DETAILS: 'show-details',
+});
+
+// What choosing a programme in a guide does. Only a precisely timed airing is on now (the
+// findNowNext rule); an ended one replays from the provider's archive when the channel
+// keeps one; anything else opens its details.
+export function programmeAction(channel, programme, atMs) {
+  const start = Date.parse(programme.start);
+  const stop = Date.parse(programme.stop);
+  const airing = !programme.timeUncertain && start <= atMs && atMs < stop;
+  if (airing) return PROGRAMME_ACTION.WATCH_LIVE;
+  const replayable = stop <= atMs && supportsCatchup(channel);
+  if (replayable) return PROGRAMME_ACTION.WATCH_ARCHIVE;
+  return PROGRAMME_ACTION.SHOW_DETAILS;
+}
+
+const PROGRAMME_ACTION_LABELS = {
+  [PROGRAMME_ACTION.WATCH_LIVE]: (channel, programme) => `Watch ${channel.name} live: ${programme.title}`,
+  [PROGRAMME_ACTION.WATCH_ARCHIVE]: (channel, programme) => `Play ${programme.title} from the archive`,
+  [PROGRAMME_ACTION.SHOW_DETAILS]: (channel, programme) => `Details: ${programme.title} on ${channel.name}`,
+};
+
+export function programmeActionLabel(action, channel, programme) {
+  return PROGRAMME_ACTION_LABELS[action](channel, programme);
 }
 
 export function fmtTime(iso) {

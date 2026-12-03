@@ -19,7 +19,7 @@ const listen=net.Server.prototype.listen;net.Server.prototype.listen=function(..
   async function start(){
     logs='';child=spawn(process.execPath,['--import',pathToFileURL(hook).href,process.env.AUD012_SERVER_ENTRY||process.env.AUD011_SERVER_ENTRY||new URL('../index.js',import.meta.url).pathname],{env:{...process.env,DATA_DIR:root,PORT:'0',AUTH_PASSWORD:'',AUTH_SESSION_SECRET:'',REFRESH_INTERVAL_MINUTES:'0',M3U_URL:'http://127.0.0.1:1/configured.m3u',EPG_URL:'',EPG_SIDECAR_URL:'',RATE_LIMIT_DISABLED:'1'},stdio:['ignore','pipe','pipe']});
     child.stdout.on('data',d=>{logs+=d});child.stderr.on('data',d=>{logs+=d});
-    for(let i=0;i<400&&!logs.includes('TEST_PORT=');i++)await new Promise(r=>setTimeout(r,10));
+    for(let i=0;i<400&&!/TEST_PORT=\d+/.test(logs);i++)await new Promise(r=>setTimeout(r,10));
     const port=logs.match(/TEST_PORT=(\d+)/)?.[1];assert.ok(port,'API did not listen');return 'http://127.0.0.1:'+port;
   }
   let base=await start();

@@ -1,4 +1,5 @@
 import { useGuideTime } from '../hooks/useGuideTime';
+import { useProgrammeChoice } from '../hooks/useProgrammeChoice';
 import { useState } from 'react';
 import { useStore, epgSources } from '../store/useStore';
 import {
@@ -10,6 +11,9 @@ import {
   programmeInWindow,
   canScheduleProgramme,
   fmtProgrammeTime,
+  PROGRAMME_ACTION,
+  programmeAction,
+  programmeActionLabel,
 } from '../lib/epg';
 import ChannelLogo from './ChannelLogo';
 import ProgrammeModal from './ProgrammeModal';
@@ -17,8 +21,6 @@ import EpgLinkButton from './EpgLinkButton';
 import Icon from './Icon';
 
 const PAGE = 60;
-const MS_PER_MINUTE = 60000;
-const DEFAULT_PADDING = { before: 1, after: 5 };
 
 // Scrollable per-channel programme guide with Now/Next + record markers.
 export default function EpgGuide({ channels, onSelect }) {
@@ -26,12 +28,10 @@ export default function EpgGuide({ channels, onSelect }) {
   const epg = useStore((s) => s.epg);
   const epgLoading = useStore((s) => s.epgLoading);
   const sources = useStore((s) => epgSources(s.settings));
-  const scheduleRecording = useStore((s) => s.scheduleRecording);
   const recordings = useStore((s) => s.recordings);
   const overrides = useStore((s) => s.settings.epgOverrides || {});
-  const pad = useStore((s) => s.settings.recordingPadding) || DEFAULT_PADDING;
   const [limit, setLimit] = useState(PAGE);
-  const [selected, setSelected] = useState(null);
+  const { choose, schedule, details } = useProgrammeChoice(onSelect);
 
   if (!epg) {
     return (
@@ -80,6 +80,7 @@ export default function EpgGuide({ channels, onSelect }) {
                 {upcoming.map((p, i) => {
                   const isNow = now && p.start === now.start;
                   const isScheduled = isProgrammeScheduled(recordings, c.name, p);
+                  const action = programmeAction(c, p, at.getTime());
                   return (
                     <div
                       key={i}
@@ -87,29 +88,18 @@ export default function EpgGuide({ channels, onSelect }) {
                         isNow ? 'border-primary bg-primary/10' : 'border-white/10 bg-white/5'
                       }`}
                     >
-                      <button type="button" onClick={() => setSelected(p)} aria-label={`Details: ${p.title} on ${c.name}`} className="block w-full h-full p-2.5 pr-10 text-left rounded-lg">
+                      <button type="button" onClick={() => choose(c, p, at.getTime())} aria-label={programmeActionLabel(action, c, p)} className="block w-full h-full p-2.5 pr-10 text-left rounded-lg">
                         <span className="block font-mono text-[11px] text-on-surface-variant">{fmtProgrammeTime(p)}</span>
                         <span className="block text-sm font-medium mt-1 line-clamp-2">{p.title}</span>
+                        {action === PROGRAMME_ACTION.WATCH_LIVE && (
+                          <Icon aria-hidden="true" name="play_circle" fill className="absolute bottom-1.5 right-2 text-xl leading-none text-primary" />
+                        )}
                       </button>
                       <div className="absolute top-1 right-1">
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (!canScheduleProgramme(p)) return;
-                            scheduleRecording({
-                              channelId: c.id,
-                              channelName: c.name,
-                              channelLogo: c.logo,
-                              url: c.url,
-                              title: p.title,
-                              // Streams that only answer a specific agent/referer
-                              // need them at capture time too, exactly as the
-                              // record-now button sends them.
-                              httpUserAgent: c.httpUserAgent || '',
-                              httpReferrer: c.httpReferrer || '',
-                              start: new Date(new Date(p.start).getTime() - pad.before * MS_PER_MINUTE).toISOString(),
-                              end: new Date(new Date(p.stop).getTime() + pad.after * MS_PER_MINUTE).toISOString(),
-                            });
+                            schedule(c, p);
                           }}
                           className={`min-w-8 min-h-8 rounded ${isScheduled ? 'text-error' : 'text-on-surface-variant hover:text-error'}`}
                           disabled={!canScheduleProgramme(p)}
@@ -140,7 +130,7 @@ export default function EpgGuide({ channels, onSelect }) {
           Show more ({limit}/{channels.length})
         </button>
       )}
-      <ProgrammeModal programme={selected} onClose={() => setSelected(null)} />
+      <ProgrammeModal {...details} />
     </div>
   );
 }

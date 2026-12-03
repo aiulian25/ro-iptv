@@ -13,6 +13,14 @@ const ATTR_RE = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
 // channels — without this they became unnamed "Channel N" entries that never played.
 const STREAM_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
+// Header values reach upstream requests and ffmpeg's -headers argument. Lines are
+// split on \r?\n, so a bare CR or a NUL can still sit inside one and let a playlist
+// smuggle in a header of its own.
+const HEADER_BREAK_RE = /[\r\n\0]/g;
+export function stripHeaderBreaks(value) {
+  return String(value || '').replace(HEADER_BREAK_RE, '');
+}
+
 // djb2 hash (unsigned, base36) — short content hash for stable channel ids.
 function hashStr(s) {
   let h = 5381;
@@ -111,8 +119,8 @@ export function parseM3U(text = '') {
         tvgName: attrs['tvg-name'] || name,
         logo: attrs['tvg-logo'] || '',
         group: attrs['group-title'] || 'Uncategorized',
-        httpUserAgent: attrs['http-user-agent'] || '',
-        httpReferrer: attrs['http-referrer'] || '',
+        httpUserAgent: stripHeaderBreaks(attrs['http-user-agent']),
+        httpReferrer: stripHeaderBreaks(attrs['http-referrer']),
         radio: attrs['radio'] === 'true',
         country: /^[a-z]{2}$/i.test(attrs['tvg-country'] || '') ? attrs['tvg-country'].toLowerCase() : '',
         chno: Number.isNaN(channelNumber) ? null : channelNumber,
@@ -131,8 +139,8 @@ export function parseM3U(text = '') {
         if (eq !== -1) {
           const k = opt.slice(0, eq).trim().toLowerCase();
           const v = opt.slice(eq + 1).trim();
-          if (k === 'http-user-agent') current.httpUserAgent = v;
-          else if (k === 'http-referrer') current.httpReferrer = v;
+          if (k === 'http-user-agent') current.httpUserAgent = stripHeaderBreaks(v);
+          else if (k === 'http-referrer') current.httpReferrer = stripHeaderBreaks(v);
         }
       }
     } else if (line.startsWith('#')) {

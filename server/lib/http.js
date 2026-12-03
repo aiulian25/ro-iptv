@@ -28,6 +28,10 @@ export function isValidUrl(u) {
 // Blank preserves intentional trusted-LAN access. Strict mode resolves and pins
 // every connection; explicit CIDRs are the only subnet exceptions.
 export const BLOCK_PRIVATE = process.env.PROXY_BLOCK_PRIVATE === '1';
+// IPv4-mapped addresses (::ffff:a.b.c.d) need no entry: BlockList matches them against
+// the IPv4 rules, so ::ffff:127.0.0.1 is private and ::ffff:8.8.8.8 is not. The
+// ::ffff:0:0:0/96 entry is the obsolete IPv4-translated prefix (RFC 2765), not the
+// mapped one; "correcting" it to ::ffff:0:0/96 would block every public IPv4 too.
 const privateRanges = new BlockList();
 for (const cidr of ['0.0.0.0/8','10.0.0.0/8','100.64.0.0/10','127.0.0.0/8','169.254.0.0/16',
   '172.16.0.0/12','192.0.0.0/24','192.0.2.0/24','192.168.0.0/16','198.18.0.0/15',
@@ -51,7 +55,9 @@ function normalizedHost(host) { return host.toLowerCase().replace(/^\[|\]$/g, ''
 export function isPrivateHost(hostname) {
   const h = normalizedHost(hostname);
   const family = isIP(h);
-  if (!family) return h === 'localhost' || /\.(localhost|local|internal)$/.test(h);
+  // A DNS name may end in the root dot: "localhost." is the same host as "localhost".
+  const name = h.replace(/\.$/, '');
+  if (!family) return name === 'localhost' || /\.(localhost|local|internal)$/.test(name);
   return privateRanges.check(h, family === 6 ? 'ipv6' : 'ipv4');
 }
 function allowedAddress(address) {

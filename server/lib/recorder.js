@@ -9,9 +9,15 @@ import { mkdirSync } from 'fs';
 import path from 'path';
 import { BLOCK_PRIVATE, FETCH_HEADERS } from './http.js';
 import { relayRecording } from './recording-input.js';
+import { RECORDING_ENDED_EARLY } from './redact.js';
 
 export const RECORDING_STOP_GRACE_MS = 1000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
+const PROGRESS_MEDIA_TIME = 'out_time_us';
+const MICROSECONDS_PER_SECOND = 1_000_000;
+// ffmpeg's -t cut lands within a frame of the requested duration (8.0.1 reports 5.06-5.10 s
+// for -t 5); a source that finishes or restarts early falls short by far more.
+const EARLY_END_TOLERANCE_SECONDS = 2;
 export function validateRecordingMinutes(value) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value * 60000 > MAX_TIMER_MS) {
     throw Object.assign(new Error('Invalid recording duration'), { status: 400 });
@@ -87,6 +93,7 @@ export function createCaptureManager({ maxConcurrent = 4, idleTimeoutMs = 30000,
     if (active.has(rec.id)) throw Object.assign(new Error('Recording already active'), { status: 409 });
     if (active.size >= maxConcurrent) throw Object.assign(new Error('Recording capacity reached'), { status: 503, code: 'RECORDING_CAPACITY' });
     const deadline = Math.min(deadlineAt, Date.now() + maxMinutes * 60000);
+    const requestedSeconds = Math.max(1, Math.round(maxMinutes * 60));
     const filename = fileNameFor(rec.id);
     const filePath = resolveFile(dataDir, filename);
     if (!filePath) throw new Error('Invalid recording output path');
@@ -110,7 +117,7 @@ export function createCaptureManager({ maxConcurrent = 4, idleTimeoutMs = 30000,
       '-c',
       'copy',
       '-t',
-      String(Math.max(1, Math.round(maxMinutes * 60))),
+      String(requestedSeconds),
       // Let the muxer see packet/codec data before the initial moov (empty_moov
       // breaks automatic ADTS AAC conversion on supported host ffmpeg). Keep
       // keyframe fragmentation; the first header/fragment may be delayed.
@@ -160,7 +167,7 @@ export function createCaptureManager({ maxConcurrent = 4, idleTimeoutMs = 30000,
       progressBuffer = lines.pop();
       for (const line of lines) {
         const [name, value] = line.trim().split('=');
-        if (!['out_time_us', 'total_size'].includes(name)) continue;
+        if (![PROGRESS_MEDIA_TIME, 'total_size'].includes(name)) continue;
         const number = Number(value);
         if (Number.isFinite(number) && number > (lastProgress.get(name) ?? -1)) {
           lastProgress.set(name, number);
@@ -174,7 +181,9 @@ export function createCaptureManager({ maxConcurrent = 4, idleTimeoutMs = 30000,
         headers: { ...FETCH_HEADERS, 'User-Agent': userAgent || FETCH_HEADERS['User-Agent'], ...(referer ? { Referer: referer } : {}) },
         signal: controller.signal,
       }).catch(() => {
-        if (controller.signal.aborted) return;
+        // ffmpeg closes its input as soon as it reaches -t, before it exits, so a pending relay
+        // write fails with EPIPE first. Once that pipe is closed, ffmpeg's exit decides the outcome.
+        if (controller.signal.aborted || child.stdin.destroyed) return;
         inputError = 'Recording input refused or unavailable';
         stop('input-error');
       });
@@ -206,6 +215,10 @@ export function createCaptureManager({ maxConcurrent = 4, idleTimeoutMs = 30000,
         : /timed out/i.test(stderr) ? 'Recording input timed out'
         : `Capture failed (exit code ${Number.isInteger(exitCode) ? exitCode : 'unknown'})`;
       const graceful = exitCode === 0 || (intentional && !muxFailure && (exitCode === 255 || exitSignal === 'SIGINT'));
+      // ffmpeg also exits 0 when its input ends, so a clean exit alone does not prove the
+      // capture reached its requested length.
+      const recordedSeconds = (lastProgress.get(PROGRESS_MEDIA_TIME) ?? 0) / MICROSECONDS_PER_SECOND;
+      const endedEarly = ok && exitCode === 0 && !stopReason && recordedSeconds < requestedSeconds - EARLY_END_TOLERANCE_SECONDS;
       let status = 'completed';
       let error = '';
       if (inputError || stopReason === 'idle-timeout') {
@@ -221,6 +234,9 @@ export function createCaptureManager({ maxConcurrent = 4, idleTimeoutMs = 30000,
         // Allowlisted diagnostic categories only. Raw ffmpeg text may contain
         // provider userinfo, query/path credentials or arbitrary server messages.
         error = failureDiagnostic;
+      } else if (endedEarly) {
+        status = 'interrupted';
+        error = RECORDING_ENDED_EARLY;
       }
       if (!ok) { status = 'failed'; error ||= 'Capture produced no data'; }
       const patch = {

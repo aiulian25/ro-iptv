@@ -22,6 +22,8 @@ const output = process.argv.at(-1);
 fs.appendFileSync(path.join(process.env.DATA_DIR, 'spawned'), output + '\\n');
 if (path.dirname(output) !== path.join(process.env.DATA_DIR, 'recordings')) process.exit(9);
 fs.writeFileSync(output, 'synthetic capture');
+// A capture that ran its whole window reports the requested media length.
+fs.writeSync(1, 'out_time_us=' + process.argv[process.argv.indexOf('-t') + 1] * 1e6 + '\\n');
 `, { mode: 0o755 });
   const start = new Date(Date.now() - 1000).toISOString();
   const end = new Date(Date.now() + 60000).toISOString();
@@ -44,7 +46,7 @@ fs.writeFileSync(output, 'synthetic capture');
     await fs.rm(root, { recursive: true, force: true });
   });
   const deadline = Date.now() + 5000;
-  while (!logs.includes('TEST_PORT=') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  while (!/TEST_PORT=\d+/.test(logs) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
   const port = logs.match(/TEST_PORT=(\d+)/)?.[1];
   assert.ok(port, logs);
   const base = `http://127.0.0.1:${port}`;

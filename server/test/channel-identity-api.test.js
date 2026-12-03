@@ -67,7 +67,7 @@ test('real API migrates references across profiles/restart and starts pending ca
     });
     child.stdout.on('data', d => logs += d);
     child.stderr.on('data', d => logs += d);
-    for (let i = 0; i < 400 && !logs.includes('TEST_PORT='); i++) await pause(10);
+    for (let i = 0; i < 400 && !/TEST_PORT=\d+/.test(logs); i++) await pause(10);
     const port = logs.match(/TEST_PORT=(\d+)/)?.[1];
     assert.ok(port);
     return 'http://127.0.0.1:' + port;

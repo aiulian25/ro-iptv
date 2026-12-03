@@ -17,6 +17,15 @@ export function rewriteManifest(text, manifestUrl, extra = '', maxBytes = Infini
   // and no dependency on req.protocol (which is http inside the container).
   // `extra` re-attaches the UA/Referer so segments inherit the same headers.
   const proxyBase = `/api/proxy?url=`;
+  // A URL that cannot be resolved (e.g. "http://") must cost one segment, not the
+  // whole stream, so it yields null and each caller decides what to keep.
+  const proxied = (value) => {
+    try {
+      return proxyBase + encodeURIComponent(new URL(value, base).toString()) + extra;
+    } catch {
+      return null;
+    }
+  };
   let bytes = 0;
   return text
     .split('\n')
@@ -28,18 +37,20 @@ export function rewriteManifest(text, manifestUrl, extra = '', maxBytes = Infini
       };
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#')) {
-        // Rewrite URI="..." inside tags (keys, media, etc.)
+        // Rewrite URI="..." inside tags (keys, media, etc.). An unresolvable one is left
+        // as it is: dropping the tag would change how the segments after it decode.
         let lineBytes = Buffer.byteLength(line);
         return budget(line.replace(/URI="([^"]+)"/g, (full, uri) => {
-          const abs = new URL(uri, base).toString();
-          const replacement = `URI="${proxyBase}${encodeURIComponent(abs)}${extra}"`;
+          const target = proxied(uri);
+          if (!target) return full;
+          const replacement = `URI="${target}"`;
           lineBytes += Buffer.byteLength(replacement) - Buffer.byteLength(full);
           if (bytes + lineBytes + 1 > maxBytes) throw new Error('Rewritten manifest too large');
           return replacement;
         }));
       }
-      const abs = new URL(trimmed, base).toString();
-      return budget(proxyBase + encodeURIComponent(abs) + extra);
+      // An unresolvable segment is dropped; players ignore the blank line left behind.
+      return budget(proxied(trimmed) ?? '');
     })
     .join('\n');
 }

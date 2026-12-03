@@ -80,15 +80,20 @@ test('proxyExtra encodes its values and omits what it was not given', () => {
   assert.equal(proxyExtra(undefined, undefined), '');
 });
 
-// Documented, not endorsed: `new URL` throws on a line like "http://", and the proxy
-// route has no per-line guard — the throw reaches its catch and answers 502 for the
-// WHOLE manifest, so one malformed line takes out the stream rather than one segment.
-test('a line that is not a valid URL throws, which today 502s the entire manifest', () => {
-  assert.throws(() => rewriteManifest('http://', MANIFEST_URL), TypeError);
-  assert.throws(() => rewriteManifest('#EXT-X-KEY:METHOD=AES-128,URI="http://"', MANIFEST_URL), TypeError);
+// `new URL` throws on a line like "http://". That throw used to escape the rewriter,
+// and the proxy answered 502 for the WHOLE manifest: one malformed line took out the
+// stream. Now it costs only its own segment.
+test('a line that is not a valid URL costs only its own segment', () => {
+  const lines = (...segments) => ['#EXTM3U', ...segments.flatMap((segment) => ['#EXTINF:4,', segment])].join('\n');
+  assert.equal(
+    rewriteManifest(lines('seg1.ts', 'http://', 'seg2.ts'), MANIFEST_URL),
+    lines(proxied('https://h/a/seg1.ts'), '', proxied('https://h/a/seg2.ts'))
+  );
 
-  // One bad line among good ones loses all of them, not just itself.
-  assert.throws(() => rewriteManifest(['#EXTM3U', 'seg1.ts', 'http://'].join('\n'), MANIFEST_URL), TypeError);
+  // A tag keeps its unresolvable URI: dropping the tag would change how the segments
+  // after it decode, and the broken key then fails on its own.
+  const key = '#EXT-X-KEY:METHOD=AES-128,URI="http://"';
+  assert.equal(rewriteManifest(key, MANIFEST_URL), key);
 });
 
 // Rewriting is plumbing, not a security boundary: it will happily point the proxy at

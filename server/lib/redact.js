@@ -8,6 +8,7 @@ export function sourceId(value) {
 const CODES = new Set(['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','ETIMEDOUT','ECONNRESET',
   'EACCES','ENOSPC','ENOENT','ABORT_ERR','ERR_TLS_CERT_ALTNAME_INVALID',
   'CERT_HAS_EXPIRED','DEPTH_ZERO_SELF_SIGNED_CERT','UNABLE_TO_VERIFY_LEAF_SIGNATURE']);
+export const RECORDING_ENDED_EARLY = 'Recording input ended early';
 const MESSAGES = new Set(['Request failed','Request cancelled','Upstream timed out',
   'private-network target refused','Input too large','Invalid URL','Invalid input data',
   'EPG parser busy','EPG parsing deadline exceeded','Unsupported XMLTV declaration',
@@ -15,7 +16,7 @@ const MESSAGES = new Set(['Request failed','Request cancelled','Upstream timed o
   'Capture required a forced stop','Capture was interrupted','AAC audio could not be copied into MP4',
   'Media could not be written to MP4','Recording input timed out','Capture produced no data',
   'Recording capacity reached','Failed to start recording','Failed to start scheduled recording',
-  'Invalid stored recording schedule','Scheduled channel is unavailable or ambiguous']);
+  'Invalid stored recording schedule','Scheduled channel is unavailable or ambiguous', RECORDING_ENDED_EARLY]);
 export function safeDiagnostic(error) {
   const status = error?.status;
   if (Number.isInteger(status) && status >= 400 && status <= 599) return `upstream ${status}`;

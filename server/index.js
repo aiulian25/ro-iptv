@@ -14,7 +14,7 @@ import { fileURLToPath } from 'url';
 import { randomUUID, createHash } from 'crypto';
 import { createRequire } from 'module';
 
-import { parseM3U } from '../shared/m3u.js';
+import { parseM3U, stripHeaderBreaks } from '../shared/m3u.js';
 import { programmeInWindow } from '../shared/epg-time.js';
 import {
   readCollection,
@@ -22,6 +22,8 @@ import {
   updateCollection,
   playlistFilePath,
   DATA_DIR,
+  claimDataDir,
+  DATA_DIR_IN_USE,
 } from './lib/store.js';
 import { FETCH_HEADERS, isValidUrl, isBlockedTarget, fetchToBuffer } from './lib/http.js';
 import { getWantedChannels, markWantedChannelsDirty, readPlaylistChannels } from './lib/channels.js';
@@ -181,9 +183,11 @@ const loginLimiter = RL_DISABLED
 // CORS_ALLOWED_ORIGINS: comma-separated domains/origins allowed to call the API
 // cross-origin. Entries may be a full origin, a host, or host:port, with or
 // without scheme (e.g. "tv.example.com, http://192.168.0.10:56892, 10.0.0.5").
-// Unset or "*" → allow any origin to READ (default; the app itself is same-origin
-// anyway). Mutations are stricter: only the request's own origin or an explicit
-// entry, never "*" and never an empty list.
+// The app is served from the API's own origin and never needs CORS, so unset means
+// no cross-origin access: with auth off, an echoed Origin would let any website
+// read playlists (provider credentials) and the LAN through the proxy. "*" lets
+// any origin READ, as an explicit opt-in. Mutations are stricter: only the
+// request's own origin or an explicit entry, never "*" and never an empty list.
 const CORS_ALLOWLIST = (process.env.CORS_ALLOWED_ORIGINS || '')
   .split(',')
   .map((s) => s.trim())
@@ -197,8 +201,8 @@ function hostPort(value) {
 }
 
 function isOriginAllowed(origin) {
-  if (!CORS_ALLOWLIST.length || CORS_ALLOWLIST.includes('*')) return true;
   if (!origin) return true; // same-origin / server-to-server requests send no Origin
+  if (CORS_ALLOWLIST.includes('*')) return true;
   const o = hostPort(origin);
   const oHost = o.split(':')[0];
   return CORS_ALLOWLIST.some((entry) => {
@@ -246,6 +250,14 @@ app.use('/api', (req, res, next) => {
   if (!allowed) return res.status(403).json({ error: 'Cross-origin mutation rejected' });
   next();
 });
+// API responses are per-user and can carry provider credentials (playlist URLs). The
+// client already fetches with cache: 'no-store'; this keeps a caching reverse proxy or
+// CDN from storing one session's data and serving it to another. The stream proxy
+// still forwards an upstream Cache-Control for media.
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 app.use(compression());
 // Playlist metadata, recordings and settings are small; only raw playlist text
 // (express.text below) needs a large body, so JSON gets a much tighter ceiling.
@@ -282,10 +294,10 @@ app.get('/api/auth/status', (req, res) => {
 
 // Exchange credentials for a session cookie. A bootstrap login is flagged
 // mustChange until a real password is set.
-app.post('/api/auth/login', loginLimiter, (req, res) => {
+app.post('/api/auth/login', loginLimiter, asyncRoute(async (req, res) => {
   if (!isAuthEnabled()) return res.json({ authRequired: false, authed: true });
   const { username = '', password = '', remember = false } = req.body || {};
-  if (!verifyCredentials(username, password)) {
+  if (!(await verifyCredentials(username, password))) {
     return res.status(401).json({ error: 'Invalid username or password' });
   }
   const mustChange = needsPasswordChange();
@@ -293,7 +305,7 @@ app.post('/api/auth/login', loginLimiter, (req, res) => {
   const { token } = issueToken(days, mustChange);
   res.cookie(COOKIE, token, sessionCookieOpts(req, remember ? days * 24 * 60 * 60 * 1000 : undefined));
   res.json({ authRequired: true, authed: true, mustChange, username: currentUsername() });
-});
+}));
 
 // Set a new password. Allowed for an authenticated session. A bootstrap (mc)
 // session needs no current password (the session already proves bootstrap auth);
@@ -304,7 +316,7 @@ app.post('/api/auth/password', loginLimiter, asyncRoute(async (req, res) => {
   if (!user) return res.status(401).json({ error: 'Authentication required' });
   const { currentPassword = '', newPassword = '', remember = false } = req.body || {};
   // Voluntary change (not a forced first-login) must prove the current password.
-  if (!user.mc && !verifyCredentials(currentUsername(), currentPassword)) {
+  if (!user.mc && !(await verifyCredentials(currentUsername(), currentPassword))) {
     return res.status(401).json({ error: 'Current password is incorrect' });
   }
   const result = await setPassword(newPassword);
@@ -358,9 +370,10 @@ function cacheSet(key, value) {
 
 // Some streams only respond to a specific User-Agent / Referer (carried in the
 // playlist via tvg attributes or #EXTVLCOPT). Sanitize caller-supplied values
-// (strip CR/LF to block header injection, cap length) before forwarding.
+// (strip CR/LF/NUL to block header injection, cap length) before forwarding.
+const HEADER_VALUE_MAX_LENGTH = 512;
 function cleanHeader(v) {
-  return typeof v === 'string' ? v.replace(/[\r\n]/g, '').slice(0, 512) : '';
+  return typeof v === 'string' ? stripHeaderBreaks(v).slice(0, HEADER_VALUE_MAX_LENGTH) : '';
 }
 // Refuse literal private/loopback/link-local targets when PROXY_BLOCK_PRIVATE=1
 // (the predicate itself lives in lib/http.js so background fetches share it).
@@ -904,7 +917,6 @@ app.put('/api/state/:key', writeLimiter, asyncRoute(async (req, res) => {
 // Portable saved preferences/curation only; source files and secrets stay out.
 for (const [method, route, action] of [['get', '/api/config/export', exportConfiguration], ['post', '/api/config/preview', previewConfiguration], ['post', '/api/config/restore', restoreConfiguration]]) {
   app[method](route, writeLimiter, asyncRoute(async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
     try {
       const result = await action(req.body);
       if (route.endsWith('/restore')) scheduleEpgRefresh();
@@ -1325,7 +1337,7 @@ async function runSchedulerTick() {
       try { startCapture({
         rec: claimedRecord, dataDir: DATA_DIR, maxMinutes: mins,
         deadlineAt: Math.min(end,claimedAt+RECORDING_MAX_MINUTES*60000),
-        userAgent: input.httpUserAgent||FETCH_HEADERS['User-Agent'],referer:input.httpReferrer,onFinish:onCaptureFinish,
+        userAgent: cleanHeader(input.httpUserAgent)||FETCH_HEADERS['User-Agent'],referer:cleanHeader(input.httpReferrer),onFinish:onCaptureFinish,
       }); } catch(error) {
         await updateRecording(r.id,{status:'failed',filename:'',size:0,error:error.code==='RECORDING_CAPACITY'?'Recording capacity reached':'Failed to start scheduled recording'});
       }
@@ -1358,6 +1370,16 @@ process.on('uncaughtException', (err) => {
   console.error('Uncaught exception, exiting:', safeDiagnostic(err));
   shutdown(1);
 });
+
+try {
+  await claimDataDir();
+} catch (error) {
+  const reason = error.code === DATA_DIR_IN_USE
+    ? 'another RO-IPTV instance is using this data directory (run one instance per volume)'
+    : 'the data directory is unavailable';
+  console.error(`Startup refused: ${reason}.`);
+  process.exit(1);
+}
 
 try {
   await initAuth();

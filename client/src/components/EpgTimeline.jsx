@@ -1,7 +1,18 @@
 import { useGuideTime } from '../hooks/useGuideTime';
+import { useProgrammeChoice } from '../hooks/useProgrammeChoice';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/useStore';
-import { programmesForChannel, fmtTime, isProgrammeScheduled, programmeInWindow, canScheduleProgramme, fmtProgrammeTime } from '../lib/epg';
+import {
+  programmesForChannel,
+  fmtTime,
+  isProgrammeScheduled,
+  programmeInWindow,
+  canScheduleProgramme,
+  fmtProgrammeTime,
+  PROGRAMME_ACTION,
+  programmeAction,
+  programmeActionLabel,
+} from '../lib/epg';
 import { supportsCatchup } from '../lib/catchup';
 import ChannelLogo from './ChannelLogo';
 import ProgrammeModal from './ProgrammeModal';
@@ -23,7 +34,6 @@ const UNKNOWN_BLOCK_PX = 160;
 const CHANNEL_COLUMN_PX = 168;
 const ROW_HEIGHT_PX = 56;
 const PAGE = 20;
-const DEFAULT_PADDING = { before: 1, after: 5 };
 const SCROLL_LEAD_HOURS = 1;
 
 const startOfHour = (ms) => Math.floor(ms / MS_PER_HOUR) * MS_PER_HOUR;
@@ -33,13 +43,10 @@ const startOfHour = (ms) => Math.floor(ms / MS_PER_HOUR) * MS_PER_HOUR;
 export default function EpgTimeline({ channels, onSelect }) {
   const epg = useStore((s) => s.epg);
   const overrides = useStore((s) => s.settings.epgOverrides || {});
-  const padding = useStore((s) => s.settings.recordingPadding) || DEFAULT_PADDING;
   const recordings = useStore((s) => s.recordings);
-  const scheduleRecording = useStore((s) => s.scheduleRecording);
-  const playCatchup = useStore((s) => s.playCatchup);
   const scrollRef = useRef(null);
   const [limit, setLimit] = useState(PAGE);
-  const [selected, setSelected] = useState(null);
+  const { choose, schedule, details } = useProgrammeChoice(onSelect);
   const now = useGuideTime();
 
   // Pinned on mount: a moving origin would slide every block sideways under the
@@ -83,12 +90,10 @@ export default function EpgTimeline({ channels, onSelect }) {
               axisWidth={axisWidth}
               offsetOf={offsetOf}
               now={now}
-              padding={padding}
               recordings={recordings}
               onSelect={onSelect}
-              onOpen={setSelected}
-              onSchedule={scheduleRecording}
-              onPlayCatchup={playCatchup}
+              onChoose={choose}
+              onSchedule={schedule}
             />
           ))}
 
@@ -105,7 +110,7 @@ export default function EpgTimeline({ channels, onSelect }) {
         </button>
       )}
 
-      <ProgrammeModal programme={selected} onClose={() => setSelected(null)} />
+      <ProgrammeModal {...details} />
     </div>
   );
 }
@@ -159,12 +164,10 @@ function ChannelRow({
   axisWidth,
   offsetOf,
   now,
-  padding,
   recordings,
   onSelect,
-  onOpen,
+  onChoose,
   onSchedule,
-  onPlayCatchup,
 }) {
   // Only what the axis can show: the merged guide carries a week of history that
   // would otherwise be laid out and thrown away.
@@ -204,7 +207,8 @@ function ChannelRow({
 
       <div className="relative" style={{ width: axisWidth, height: ROW_HEIGHT_PX }}>
         {blocks.map(({ programme, left, width, start, stop }) => {
-          const isNow = !programme.timeUncertain && start <= now && now < stop;
+          const action = programmeAction(channel, programme, now);
+          const isNow = action === PROGRAMME_ACTION.WATCH_LIVE;
           const isPast = stop <= now;
           const isScheduled = isProgrammeScheduled(recordings, channel.name, programme);
           return (
@@ -216,8 +220,11 @@ function ChannelRow({
               } ${!Number.isFinite(stop) ? 'border-dashed' : ''} ${isPast ? 'opacity-60' : ''}`}
               style={{ left, width }}
             >
-              <button type="button" onClick={() => onOpen(programme)} aria-label={`Details: ${programme.title} on ${channel.name}`} className="absolute inset-0 w-full h-full px-2 py-1 pr-7 text-left rounded-md">
-                <span className="block text-xs font-medium truncate">{programme.title}</span>
+              <button type="button" onClick={() => onChoose(channel, programme, now)} aria-label={programmeActionLabel(action, channel, programme)} className="absolute inset-0 w-full h-full px-2 py-1 pr-7 text-left rounded-md">
+                <span className="flex items-center gap-1 text-xs font-medium">
+                  {isNow && <Icon aria-hidden="true" name="play_arrow" fill className="text-sm leading-none text-primary shrink-0" />}
+                  <span className="truncate">{programme.title}</span>
+                </span>
                 <span className="block font-mono text-[10px] text-on-surface-variant truncate">
                   {fmtProgrammeTime(programme)}
                 </span>
@@ -229,7 +236,7 @@ function ChannelRow({
                     <button
                       onClick={(event) => {
                         event.stopPropagation();
-                        onPlayCatchup(channel, programme);
+                        onChoose(channel, programme, now);
                       }}
                       title={`Play ${programme.title} from the archive`}
                       aria-label={`Play ${programme.title} from the archive`}
@@ -242,18 +249,7 @@ function ChannelRow({
                   <button
                     onClick={(event) => {
                       event.stopPropagation();
-                      if (!canScheduleProgramme(programme)) return;
-                      onSchedule({
-                        channelId: channel.id,
-                        channelName: channel.name,
-                        channelLogo: channel.logo,
-                        url: channel.url,
-                        title: programme.title,
-                        httpUserAgent: channel.httpUserAgent || '',
-                        httpReferrer: channel.httpReferrer || '',
-                        start: new Date(start - padding.before * MS_PER_MINUTE).toISOString(),
-                        end: new Date(stop + padding.after * MS_PER_MINUTE).toISOString(),
-                      });
+                      onSchedule(channel, programme);
                     }}
                     disabled={!canScheduleProgramme(programme)}
                     title={canScheduleProgramme(programme) ? `Schedule ${programme.title}` : 'Recording unavailable: end time unknown or time imprecise'}

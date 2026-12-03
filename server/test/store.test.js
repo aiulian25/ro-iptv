@@ -112,3 +112,24 @@ test('collectionChangedAt is 0 until the collection exists, then a real timestam
     'a later write must not report an earlier time'
   );
 });
+
+// A rename survives a process crash but not a power cut: ext4 can surface the new
+// name with zero-length contents. For auth.json that locks the install (a corrupt
+// auth store fails closed), so the data must be on disk before the rename and the
+// directory entry after it.
+test('an atomic write flushes the data before the rename and the directory after it', async (t) => {
+  const events = [];
+  const probe = await fs.open(TEMP_DATA_DIR, 'r');
+  const handlePrototype = Object.getPrototypeOf(probe);
+  await probe.close();
+  const { sync } = handlePrototype;
+  const { rename } = fs;
+  handlePrototype.sync = function recordSync() { events.push('sync'); return sync.call(this); };
+  fs.rename = async (...args) => { events.push('rename'); return rename(...args); };
+  t.after(() => { handlePrototype.sync = sync; fs.rename = rename; });
+
+  await writeFileAtomic(fileFor('durable'), '[]');
+
+  assert.deepEqual(events, ['sync', 'rename', 'sync']);
+  assert.equal(await fs.readFile(fileFor('durable'), 'utf8'), '[]');
+});

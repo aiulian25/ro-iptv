@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const root = process.env.AUD020_COMPOSE_ROOT || repo;
 const bases = ['docker-compose.yml', 'docker-compose.build.yml'];
-function render(base, env = {}, overlay = false) {
-  const args = ['compose', '--project-directory', repo, '--env-file', '/dev/null', '-f', path.join(root, base)];
+function render(base, env = {}, overlay = false, projectDirectory = repo) {
+  const args = ['compose', '--project-directory', projectDirectory, '--env-file', '/dev/null', '-f', path.join(root, base)];
   if (overlay) args.push('-f', path.join(root, 'docker-compose.epg.yml'));
   args.push('config', '--format', 'json');
   return JSON.parse(execFileSync('docker', args, { cwd: repo, env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' }));
@@ -39,4 +41,16 @@ for (const base of bases) {
 }
 test('published and source-build application runtime environment contracts match', () => {
   assert.deepEqual(render(bases[0]).services['ro-iptv'].environment, render(bases[1]).services['ro-iptv'].environment);
+});
+
+// Without a pinned name, Compose named the project — and so the data volume — after
+// the deploy directory: moving or renaming it silently started a blank instance.
+test('the project and data volume names do not depend on the deploy directory', (t) => {
+  const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'renamed-deploy-'));
+  t.after(() => rmSync(elsewhere, { recursive: true, force: true }));
+  for (const base of bases) {
+    const config = render(base, {}, false, elsewhere);
+    assert.equal(config.name, 'ro-iptv', base);
+    assert.equal(config.volumes.data.name, 'ro-iptv_data', base);
+  }
 });

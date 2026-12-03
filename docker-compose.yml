@@ -10,6 +10,12 @@
 # To build the image from source instead, use docker-compose.build.yml.
 # Values below can be overridden from a .env file (see .env.example).
 
+# A fixed project name keeps the data volume "ro-iptv_data" whatever the deploy
+# directory is called; without it, moving or renaming the directory started a
+# blank instance on a new, empty volume. Upgrading an install whose directory is
+# not named ro-iptv: see "Upgrading the compose file" in the README.
+name: ro-iptv
+
 services:
   ro-iptv:
     image: ghcr.io/aiulian25/ro-iptv:latest
@@ -52,8 +58,8 @@ services:
       - RECORDING_INPUT_IDLE_SECONDS=${RECORDING_INPUT_IDLE_SECONDS:-30}
       # Optional total-storage cap for recordings in GB (prunes oldest finished; blank = no cap):
       - RECORDINGS_MAX_GB=${RECORDINGS_MAX_GB:-}
-      # Lock the API to specific origins (comma-separated host / host:port /
-      # origin). Empty = allow any (the app is same-origin anyway):
+      # Origins allowed to call the API cross-origin (comma-separated host /
+      # host:port / origin). Empty = none; the app is same-origin and needs none:
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
       # Set 1 to refuse proxy/playlist/EPG fetches to private/loopback addresses
       # (SSRF hardening). Leave blank if you use LAN IPTV sources:

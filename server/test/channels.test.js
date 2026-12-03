@@ -8,6 +8,7 @@ import os from 'os';
 
 const DATA_DIR = await fs.mkdtemp(path.join(os.tmpdir(), 'ro-iptv-channels-'));
 process.env.DATA_DIR = DATA_DIR;
+test.after(() => fs.rm(DATA_DIR, { recursive: true, force: true }));
 
 const ENABLED_ID = 'enabled-playlist';
 const DISABLED_ID = 'disabled-playlist';

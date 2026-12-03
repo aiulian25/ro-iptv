@@ -61,7 +61,6 @@ export function createStreamProxy({ headerTimeoutMs = 15000, idleTimeoutMs = 300
         const value = upstream.headers.get(name);
         if (value) res.setHeader(name, value);
       }
-      res.setHeader('Access-Control-Allow-Origin', '*');
       if (req.method === 'HEAD' || !upstream.body) { res.end(); return; }
       reader = upstream.body.getReader();
       const contentType = upstream.headers.get('content-type') || '';

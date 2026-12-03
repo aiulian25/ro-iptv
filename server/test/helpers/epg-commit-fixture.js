@@ -29,7 +29,7 @@ export async function epgFixture(options = {}) {
     await fs.writeFile(hook, `import net from 'node:net';const listen=net.Server.prototype.listen;net.Server.prototype.listen=function(...args){this.once('listening',()=>console.log('TEST_PORT='+this.address().port));return listen.apply(this,args)};${options.control ? `const realNow=Date.now;let offset=0;Date.now=()=>realNow()+offset;process.on('message',async message=>{try{if(message.command==='clock')offset=message.value;else if(message.command==='refresh'){const {refreshSource}=await import(${JSON.stringify(new URL('../../lib/epgstore.js', import.meta.url).href)});await refreshSource(message.value)};process.send({id:message.id})}catch(err){process.send({id:message.id,error:err.message})}});` : ''}`);
     child = spawn(process.execPath, ['--import', hook, new URL('../../index.js', import.meta.url).pathname], { env: { ...process.env, DATA_DIR: root, PORT: '0', AUTH_PASSWORD: '', AUTH_SESSION_SECRET: '', M3U_URL: '', EPG_URL: '', EPG_SIDECAR_URL: '', REFRESH_INTERVAL_MINUTES: '0', RATE_LIMIT_DISABLED: '1', PROXY_BLOCK_PRIVATE: '', PROXY_ALLOWED_CIDRS: '' }, stdio: options.control ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', d => logs += d); child.stderr.on('data', d => logs += d);
-    for (let n = 0; n < 400 && !logs.includes('TEST_PORT='); n++) await new Promise(r => setTimeout(r, 10));
+    for (let n = 0; n < 400 && !/TEST_PORT=\d+/.test(logs); n++) await new Promise(r => setTimeout(r, 10));
     const port = logs.match(/TEST_PORT=(\d+)/)?.[1]; if (!port) throw new Error('Fixture server failed to start: ' + logs);
     const base = `http://127.0.0.1:${port}`;
     const save = async value => {

@@ -1,7 +1,8 @@
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/useStore';
 import { useGuideTime } from '../hooks/useGuideTime';
-import { canScheduleProgramme, fmtProgrammeTime, programmeSearchWindow, searchProgrammes, PROGRAMME_SEARCH_LIMIT } from '../lib/epg';
+import { canScheduleProgramme, fmtProgrammeTime, programmeSearchWindow, searchProgrammes, recordingRequest, PROGRAMME_SEARCH_LIMIT } from '../lib/epg';
+import { DEFAULT_SETTINGS } from '../lib/privacy';
 import ProgrammeModal from './ProgrammeModal';
 
 const PAGE = 40;
@@ -11,7 +12,7 @@ const EMPTY_OVERRIDES = Object.freeze({});
 export default function ProgrammeSearch({ channels, onSelect, children }) {
   const epg = useStore(s => s.epg), loading = useStore(s => s.epgLoading);
   const overrides = useStore(s => s.settings.epgOverrides || EMPTY_OVERRIDES);
-  const padding = useStore(s => s.settings.recordingPadding) || { before: 1, after: 5 };
+  const padding = useStore(s => s.settings.recordingPadding) || DEFAULT_SETTINGS.recordingPadding;
   const schedule = useStore(s => s.scheduleRecording);
   const now = useGuideTime(), day = programmeSearchWindow(new Date(now)).from;
   const [mode, setMode] = useState('channels'), [query, setQuery] = useState(''), [days, setDays] = useState(1);
@@ -38,10 +39,7 @@ export default function ProgrammeSearch({ channels, onSelect, children }) {
   const record = ({ channel, programme }) => {
     if (!canScheduleProgramme(programme) || Date.parse(programme.stop) <= Date.now()) return;
     setSelected(null);
-    schedule({ channelId: channel.id, channelName: channel.name, channelLogo: channel.logo, url: channel.url, title: programme.title,
-      httpUserAgent: channel.httpUserAgent || '', httpReferrer: channel.httpReferrer || '',
-      start: new Date(Date.parse(programme.start) - padding.before * 60000).toISOString(),
-      end: new Date(Date.parse(programme.stop) + padding.after * 60000).toISOString() });
+    schedule(recordingRequest(channel, programme, padding));
   };
   // Resolve selected actions from the current source list, rather than a stale
   // snapshot if a playlist changes while its programme dialog remains open.

@@ -7,6 +7,7 @@ import { guardedFetch } from './http.js';
 
 const MANIFEST_MAX = 1024 * 1024;
 const SEGMENT_MAX = 64 * 1024 * 1024;
+const AES_KEY_BYTES = 16;
 function attrs(line) {
   const result = {};
   for (const m of line.matchAll(/([A-Z0-9-]+)=(?:"([^"]*)"|([^,]*))/g)) result[m[1]] = m[2] ?? m[3];
@@ -27,6 +28,13 @@ async function bounded(response, max) {
     return Buffer.concat(chunks);
   } finally { await reader.cancel().catch(() => {}); }
 }
+function resolvedUrl(value, base) {
+  try {
+    return new URL(value, base).href;
+  } catch {
+    return null;
+  }
+}
 async function write(output, bytes, signal) {
   signal.throwIfAborted();
   if (!output.write(bytes)) await once(output, 'drain', { signal });
@@ -38,6 +46,17 @@ export async function relayRecording(url, output, { headers = {}, signal }) {
     if (range && response.status !== 206) { await response.body?.cancel(); throw new Error('Recording byte range unsupported'); }
     if (!response.ok) { await response.body?.cancel(); throw new Error('Recording upstream unavailable'); }
     return response;
+  };
+  // One fetch per key URI: every segment under an EXT-X-KEY shares its key, and a
+  // rotation names a new URI.
+  const keys = new Map();
+  const keyAt = async (keyUrl) => {
+    const cached = keys.get(keyUrl);
+    if (cached) return cached;
+    const keyBytes = await bounded(await get(keyUrl), AES_KEY_BYTES);
+    if (keyBytes.length !== AES_KEY_BYTES) throw new Error('Invalid HLS key');
+    keys.set(keyUrl, keyBytes);
+    return keyBytes;
   };
   let response = await get(url);
   // Sniff the initial bytes too: HLS providers often use extensionless endpoints.
@@ -70,6 +89,7 @@ export async function relayRecording(url, output, { headers = {}, signal }) {
   let text = (await bounded(new Response(stream), MANIFEST_MAX)).toString('utf8');
   url = response.url || url;
   let lastSequence = -1;
+  let previousWindowStart = -1;
   let mapWritten = '';
   let depth = 0;
   for (;;) {
@@ -91,6 +111,13 @@ export async function relayRecording(url, output, { headers = {}, signal }) {
     }
     let sequence = Number(lines.find((line) => line.startsWith('#EXT-X-MEDIA-SEQUENCE:'))?.split(':')[1] || 0);
     if (!Number.isSafeInteger(sequence) || sequence < 0) throw new Error('Invalid HLS sequence');
+    // An encoder restart begins a new timeline at a lower media sequence, so none of
+    // it would pass the high-water mark. A stale CDN copy also goes backwards, but by
+    // less than one window, so it still overlaps the previous playlist.
+    const segmentCount = lines.filter((line) => line && !line.startsWith('#')).length;
+    const timelineRestarted = segmentCount > 0 && sequence + segmentCount <= previousWindowStart;
+    if (timelineRestarted) lastSequence = -1;
+    if (segmentCount > 0) previousWindowStart = sequence;
     let key = null;
     let map = null;
     let byteRange = null;
@@ -105,8 +132,10 @@ export async function relayRecording(url, output, { headers = {}, signal }) {
       } else if (line.startsWith('#EXT-X-MAP:')) map = attrs(line);
       else if (line.startsWith('#EXT-X-BYTERANGE:')) byteRange = line.split(':')[1];
       else if (line && !line.startsWith('#')) {
-        const target = new URL(line, url).href;
+        const target = resolvedUrl(line, url);
         const current = sequence++;
+        // An unresolvable line (e.g. "http://") costs its own segment, not the recording.
+        if (!target) { byteRange = null; continue; }
         let range;
         if (byteRange) {
           const m = byteRange.match(/^(\d+)(?:@(\d+))?$/);
@@ -117,11 +146,9 @@ export async function relayRecording(url, output, { headers = {}, signal }) {
           range = `bytes=${offset}-${rangeEnd - 1}`;
         }
         if (current <= lastSequence) { byteRange = null; continue; }
-        let keyBytes;
         const decrypt = async (bytes, ivValue) => {
           if (!key) return bytes;
-          keyBytes ||= await bounded(await get(new URL(key.URI, url).href), 16);
-          if (keyBytes.length !== 16) throw new Error('Invalid HLS key');
+          const keyBytes = await keyAt(new URL(key.URI, url).href);
           const iv = Buffer.alloc(16);
           if (ivValue) {
             if (!/^0x[0-9a-f]{1,32}$/i.test(ivValue)) throw new Error('Invalid HLS IV');

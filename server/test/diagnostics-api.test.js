@@ -31,7 +31,7 @@ test('source/startup/API diagnostics omit raw, encoded and path credentials', { 
   });
   let logs='';child.stdout.on('data',d=>{logs+=d});child.stderr.on('data',d=>{logs+=d});
   t.after(async()=>{if(child.exitCode===null){child.kill('SIGTERM');await once(child,'exit')}await fs.rm(root,{recursive:true,force:true})});
-  for(let i=0;i<300&&!logs.includes('TEST_PORT=');i++)await new Promise(r=>setTimeout(r,10));
+  for(let i=0;i<300&&!/TEST_PORT=\d+/.test(logs);i++)await new Promise(r=>setTimeout(r,10));
   const port=logs.match(/TEST_PORT=(\d+)/)?.[1];assert.ok(port,'API did not listen');
   const base='http://127.0.0.1:'+port;
   let health;

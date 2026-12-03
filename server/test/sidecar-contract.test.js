@@ -36,12 +36,12 @@ test('invalid activation and enabled-without-valid-URL fail before listening', a
 async function start(dir, extra = {}) {
   await fs.mkdir(dir, { recursive: true });
   const hook = path.join(dir, 'hook.mjs');
-  await fs.writeFile(hook, `import net from 'node:net';import http from 'node:http';import https from 'node:https';const listen=net.Server.prototype.listen;net.Server.prototype.listen=function(port,...args){console.log('REQUESTED_PORT='+port);this.once('listening',()=>console.log('TEST_PORT='+this.address().port));return listen.call(this,0,...args)};for(const transport of [http,https]){const request=transport.request;transport.request=function(...args){console.log('NETWORK_REQUEST');return request.apply(this,args)}};const original=globalThis.fetch;globalThis.fetch=(...args)=>{console.log('NETWORK_REQUEST');return original(...args)};`);
+  await fs.writeFile(hook, `import net from 'node:net';import http from 'node:http';import https from 'node:https';const listen=net.Server.prototype.listen;net.Server.prototype.listen=function(port,...args){if(String(port).includes('/'))return listen.call(this,port,...args);console.log('REQUESTED_PORT='+port);this.once('listening',()=>console.log('TEST_PORT='+this.address().port));return listen.call(this,0,...args)};for(const transport of [http,https]){const request=transport.request;transport.request=function(...args){console.log('NETWORK_REQUEST');return request.apply(this,args)}};const original=globalThis.fetch;globalThis.fetch=(...args)=>{console.log('NETWORK_REQUEST');return original(...args)};`);
   let logs = '';
   const child = spawn(process.execPath, ['--import', hook, new URL('../index.js', import.meta.url).pathname], { env: baseEnv(dir, extra), stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.on('data', d => logs += d); child.stderr.on('data', d => logs += d);
   const close = async () => { if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit'); } if (process.env.AUD020_LOG_DIR) { await fs.mkdir(process.env.AUD020_LOG_DIR, { recursive: true }); await fs.writeFile(path.join(process.env.AUD020_LOG_DIR, path.basename(dir) + '.log'), logs); } };
-  for (let n = 0; n < 400 && !logs.includes('TEST_PORT='); n++) await wait(10);
+  for (let n = 0; n < 400 && !/TEST_PORT=\d+/.test(logs); n++) await wait(10);
   const port = logs.match(/TEST_PORT=(\d+)/)?.[1]; if (!port) { await close(); throw new Error('Candidate failed to start: ' + logs); }
   return { base: 'http://127.0.0.1:' + port, close, logs: () => logs };
 }

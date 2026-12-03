@@ -21,6 +21,11 @@ test('isPrivateHost covers loopback, RFC1918, CGNAT, link-local and internal nam
     'localhost',
     'router.local',
     'svc.internal',
+    // A trailing root dot names the same host.
+    'localhost.',
+    'LOCALHOST.',
+    'router.local.',
+    'svc.internal.',
     '127.0.0.1',
     '10.1.2.3',
     '172.16.0.1',
@@ -45,7 +50,7 @@ test('isPrivateHost covers loopback, RFC1918, CGNAT, link-local and internal nam
   ]) {
     assert.equal(isPrivateHost(host), true, `${host} must be private`);
   }
-  for (const host of ['example.com', 'fchannel.example', 'fdomain.example', 'fe80-radio.example', '8.8.8.8', '172.32.0.1', '192.169.0.1', '100.128.0.1', '::ffff:8.8.8.8', '::ffff:808:808']) {
+  for (const host of ['example.com', 'example.com.', 'fchannel.example', 'fdomain.example', 'fe80-radio.example', '8.8.8.8', '172.32.0.1', '192.169.0.1', '100.128.0.1', '::ffff:8.8.8.8', '::ffff:808:808']) {
     assert.equal(isPrivateHost(host), false, `${host} must be public`);
   }
 });

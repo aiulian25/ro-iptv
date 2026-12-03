@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { safeDiagnostic } from '../lib/redact.js';
 const recorder = await import(process.env.AUD008_RECORDER_MODULE || '../lib/recorder.js');
 async function setup(t, script, options = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ro-iptv-outcome-'));
@@ -23,11 +24,24 @@ function run(f, options = {}) {
 for (const code of [0, 7]) test('nonempty exit ' + code + ' retains truthful outcome and sanitized diagnostics', async (t) => {
   const f = await setup(t, partial + `process.stderr.write('http://user:synthetic-password@fixture.invalid/secret/path?token=synthetic-token\\n');process.exit(${code});`);
   const capture = run(f); const result = await capture.done; await f.manager.stopAll();
-  assert.equal(result.status, code ? 'failed' : 'completed'); assert.equal(result.exitCode, code);
-  assert.equal(result.partial, !!code); assert.equal(result.filename, 'capture.mp4'); assert.equal(result.size, 17);
+  assert.equal(result.status, code ? 'failed' : 'interrupted'); assert.equal(result.exitCode, code);
+  assert.equal(result.partial, true); assert.equal(result.filename, 'capture.mp4'); assert.equal(result.size, 17);
   assert.doesNotMatch(result.error, /synthetic-|user:|fixture.invalid|secret\/path/); assert.equal(capture.calls(), 1);
   if (code) assert.match(result.error, /exit code 7/);
   assert.equal(await fs.readFile(path.join(f.root, 'recordings', result.filename), 'utf8'), 'SYNTHETIC-PARTIAL');
+});
+// ffmpeg also exits 0 when its input ends early: a source that finishes or restarts
+// mid-window once left 3 s of a scheduled capture filed as Saved.
+test('a clean exit short of the requested duration is Interrupted, not Saved', async (t) => {
+  const f = await setup(t, partial + "fs.writeSync(1, 'out_time_us=3000000\\n');process.exit(0);");
+  const result = await run(f).done;
+  assert.equal(result.status, 'interrupted'); assert.equal(result.partial, true); assert.equal(result.stopReason, 'source-ended');
+  assert.equal(result.error, 'Recording input ended early'); assert.equal(safeDiagnostic(result.error), result.error);
+});
+test('a clean exit within a frame of the requested duration is Saved', async (t) => {
+  const f = await setup(t, partial + "fs.writeSync(1, 'out_time_us=59960000\\n');process.exit(0);");
+  const result = await run(f).done;
+  assert.equal(result.status, 'completed'); assert.equal(result.partial, false); assert.equal(result.error, '');
 });
 test('empty exit zero fails instead of Saved', async (t) => {
   const f = await setup(t, 'process.exit(0)');

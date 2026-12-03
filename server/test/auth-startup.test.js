@@ -22,7 +22,7 @@ function run(dir, script, password = '') {
   assert.ifError(result.error);
   return result;
 }
-const checkInit = `try { await a.initAuth(); console.log('accepted'); } catch { if (!a.isAuthEnabled() || a.verifyCredentials('admin', 'Bootstrap1')) throw new Error('fail open'); console.log('rejected'); }`;
+const checkInit = `try { await a.initAuth(); console.log('accepted'); } catch { if (!a.isAuthEnabled() || await a.verifyCredentials('admin', 'Bootstrap1')) throw new Error('fail open'); console.log('rejected'); }`;
 
 for (const [name, bytes] of [
   ['truncated', '{"secret":'], ['object', '{}'], ['empty', '[]'],
@@ -58,7 +58,7 @@ test('stored credentials and sessions survive restart with empty bootstrap', asy
   const first = run(dir, `await a.initAuth(); await a.setPassword('Replacement123'); console.log(a.issueToken(1, false).token);`, 'Bootstrap1');
   assert.equal(first.status, 0);
   const token = first.stdout.trim();
-  const next = run(dir, `await a.initAuth(); console.log(JSON.stringify([a.isAuthEnabled(), a.needsPasswordChange(), a.verifyCredentials('admin','Replacement123'), a.verifyCredentials('admin','Bootstrap1'), !!a.verifyToken(${JSON.stringify(token)})]));`);
+  const next = run(dir, `await a.initAuth(); console.log(JSON.stringify([a.isAuthEnabled(), a.needsPasswordChange(), await a.verifyCredentials('admin','Replacement123'), await a.verifyCredentials('admin','Bootstrap1'), !!a.verifyToken(${JSON.stringify(token)})]));`);
   assert.equal(next.status, 0);
   assert.deepEqual(JSON.parse(next.stdout), [true, false, true, false, true]);
 });
@@ -98,7 +98,7 @@ test('legacy credentials with an environment-pinned secret remain compatible', a
   delete records[0].secret;
   await fs.writeFile(file, JSON.stringify(records));
   const r = spawnSync(process.execPath, ['--input-type=module', '-e',
-    `const a = await import(${JSON.stringify(authUrl)}); await a.initAuth(); console.log(a.verifyCredentials('admin','Replacement123'));`],
+    `const a = await import(${JSON.stringify(authUrl)}); await a.initAuth(); console.log(await a.verifyCredentials('admin','Replacement123'));`],
     { env: { ...env(dir), AUTH_SESSION_SECRET: 'synthetic-pinned-secret' }, encoding: 'utf8', timeout: 10000 });
   assert.ifError(r.error);
   assert.equal(r.status, 0);

@@ -14,6 +14,7 @@
 // AUTH_SESSION_SECRET or generated once and persisted to /data. Built-in crypto
 // only — no extra dependencies.
 import crypto from 'crypto';
+import { promisify } from 'util';
 import { readCollection, updateCollection } from './store.js';
 
 const ENV_USERNAME = process.env.AUTH_USERNAME || 'admin';
@@ -95,8 +96,12 @@ const b64url = (buf) => Buffer.from(buf).toString('base64url');
 const hmac = (data) => crypto.createHmac('sha256', secret).update(data).digest();
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
 
+// Asynchronous on purpose: the login route is public, and the synchronous form held
+// the event loop — stalling every proxied stream — for ~36 ms per attempt.
+const scrypt = promisify(crypto.scrypt);
+const SCRYPT_KEY_LENGTH = 64;
 function scryptHash(password, salt) {
-  return crypto.scryptSync(String(password), salt, 64);
+  return scrypt(String(password), salt, SCRYPT_KEY_LENGTH);
 }
 
 // ---- tokens --------------------------------------------------------------
@@ -140,11 +145,11 @@ export function issueToken(days, mustChange) {
 // ---- credential verification --------------------------------------------
 // Constant-time. Verifies against the stored credential if present, else the
 // env bootstrap credential (which is thereby invalidated once a password is set).
-export function verifyCredentials(username, password) {
+export async function verifyCredentials(username, password) {
   if (authState !== 'bootstrap' && authState !== 'established') return false;
   if (storedCred) {
     const okUser = crypto.timingSafeEqual(sha(username || ''), sha(storedCred.username));
-    const key = scryptHash(password || '', Buffer.from(storedCred.salt, 'hex'));
+    const key = await scryptHash(password || '', Buffer.from(storedCred.salt, 'hex'));
     const stored = Buffer.from(storedCred.hash, 'hex');
     const okPass = key.length === stored.length && crypto.timingSafeEqual(key, stored);
     return okUser && okPass;
@@ -169,7 +174,7 @@ export async function setPassword(newPassword) {
   const credential = {
     username: currentUsername(),
     salt: salt.toString('hex'),
-    hash: scryptHash(pw, salt).toString('hex'),
+    hash: (await scryptHash(pw, salt)).toString('hex'),
     updatedAt: new Date().toISOString(),
   };
   await updateCollection('auth', (list) => {

@@ -37,7 +37,7 @@ process.on('message',message=>{if(message.command==='metrics')process.send({id:m
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
     child.stdout.on('data', value => logs += value); child.stderr.on('data', value => logs += value);
-    for (let i = 0; i < 400 && !logs.includes('TEST_PORT=') && child.exitCode === null; i++) await sleep(10);
+    for (let i = 0; i < 400 && !/TEST_PORT=\d+/.test(logs) && child.exitCode === null; i++) await sleep(10);
     const port = logs.match(/TEST_PORT=(\d+)/)?.[1]; if (!port) throw new Error('Fixture failed: ' + logs);
     const base = 'http://127.0.0.1:' + port;
     const post = (route, body, cookie) => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });

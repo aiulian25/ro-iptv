@@ -26,7 +26,7 @@ fs.writeFileSync(process.argv.at(-1)+'.pid',String(process.pid));if(process.argv
     if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit'); }
     await fs.rm(root, { recursive: true, force: true });
   });
-  for (let i = 0; i < 300 && !logs.includes('TEST_PORT='); i++) await sleep(10);
+  for (let i = 0; i < 300 && !/TEST_PORT=\d+/.test(logs); i++) await sleep(10);
   const port = logs.match(/TEST_PORT=(\d+)/)?.[1]; assert.ok(port, logs);
   const base = `http://127.0.0.1:${port}`;
   const post = (route, body) => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });

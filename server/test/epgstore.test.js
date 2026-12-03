@@ -104,6 +104,7 @@ test('a rejected refresh still drains its queued follow-up', async () => {
 });
 
 test.after(() => server.close());
+test.after(() => fs.rm(DATA_DIR, { recursive: true, force: true }));
 
 test('configuredEpgUrls reads the synced settings blob, the legacy field and the env', async () => {
   await fs.writeFile(
@@ -285,8 +286,9 @@ test('prune sweeps stale temp files but leaves an in-flight one alone', async ()
 // PROXY_BLOCK_PRIVATE is read once at module load, and a ?query cache-bust would
 // not reload the already-imported lib/http.js — so this runs in a child process
 // to prove the engine really consults the guard, not just that the guard works.
-test('a private-network EPG url is refused when PROXY_BLOCK_PRIVATE=1', { timeout: 30_000 }, async () => {
+test('a private-network EPG url is refused when PROXY_BLOCK_PRIVATE=1', { timeout: 30_000 }, async (t) => {
   const childDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ro-iptv-epg-blocked-'));
+  t.after(() => fs.rm(childDataDir, { recursive: true, force: true }));
   await fs.writeFile(
     path.join(childDataDir, 'state.json'),
     JSON.stringify([{ key: 'settings', value: { epgUrls: ['http://192.168.0.10/guide.xml'] } }]),

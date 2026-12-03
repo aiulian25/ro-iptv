@@ -1,7 +1,8 @@
 // Tiny JSON file persistence for playlists & recordings metadata, plus the
 // on-disk layout of the data volume (where raw uploaded playlists live).
-import { promises as fs } from 'fs';
+import { promises as fs, constants as fsConstants } from 'fs';
 import path from 'path';
+import net from 'net';
 import { randomUUID } from 'crypto';
 
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
@@ -69,16 +70,30 @@ async function readRaw(name, { strict = false } = {}) {
 // process died before finishing.
 export const TMP_SUFFIX = '.tmp';
 
+async function flushToDisk(target, flags) {
+  const handle = await fs.open(target, flags);
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 /**
  * Write a file so readers only ever see the complete version: a uniquely-named
  * temp alongside it, then a rename. Unique because concurrent writers to the same
  * path must not share a temp (a previous shared "<file>.tmp" raced on rename).
+ * The rename alone survives a process crash but not a power cut — ext4 can then
+ * surface the new name with no contents — so the data is flushed before it and
+ * the directory entry after it.
  */
 export async function writeFileAtomic(filePath, data, options) {
   const tmp = `${filePath}.${randomUUID()}${TMP_SUFFIX}`;
   try {
     await fs.writeFile(tmp, data, options);
+    await flushToDisk(tmp, fsConstants.O_RDWR);
     await fs.rename(tmp, filePath);
+    await flushToDisk(path.dirname(filePath), fsConstants.O_RDONLY);
   } finally {
     await fs.unlink(tmp).catch(() => {});
   }
@@ -122,6 +137,59 @@ export function updateCollection(name, mutator, options) {
 }
 
 export { DATA_DIR, PLAYLIST_DIR };
+
+// One process owns DATA_DIR: the queues above serialise writers only within a
+// process, so a second instance on the same volume silently loses updates. A Unix
+// socket marks ownership because the kernel stops it answering the moment its owner
+// dies, however it dies, and it works across containers sharing the volume, where
+// a PID in a lock file would be meaningless (each container is its own PID 1).
+const OWNER_SOCKET = path.join(DATA_DIR, '.owner.sock');
+// sun_path holds 108 bytes on Linux and 104 on macOS, and libuv silently truncates a
+// longer path: the socket would land outside DATA_DIR, where a crash leaves it behind
+// and every later start is refused. This fits both, with room for the terminator.
+const SOCKET_PATH_MAX_BYTES = 103;
+export const DATA_DIR_IN_USE = 'DATA_DIR_IN_USE';
+
+const unguardedWarning = (reason) =>
+  `store: cannot mark the data directory as in use (${reason}); a second instance would go undetected.`;
+
+function socketAnswers(socketPath) {
+  return new Promise((resolve) => {
+    const probe = net.connect(socketPath);
+    probe.once('connect', () => { probe.destroy(); resolve(true); });
+    probe.once('error', () => resolve(false));
+  });
+}
+
+function listen(server, socketPath) {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath, resolve);
+  });
+}
+
+// Resolves with the owner socket's server, or null where no socket can mark the
+// directory (a filesystem that cannot hold one, or a path too long for one): the guard
+// then fails open, as if it did not exist.
+export async function claimDataDir() {
+  await ensureDir();
+  if (Buffer.byteLength(OWNER_SOCKET) > SOCKET_PATH_MAX_BYTES) {
+    console.warn(unguardedWarning('path too long for a socket'));
+    return null;
+  }
+  const inUse = Object.assign(new Error('Another RO-IPTV instance is using this data directory'), { code: DATA_DIR_IN_USE });
+  if (await socketAnswers(OWNER_SOCKET)) throw inUse;
+  await fs.unlink(OWNER_SOCKET).catch(() => {});
+  const server = net.createServer((socket) => socket.destroy());
+  try {
+    await listen(server, OWNER_SOCKET);
+  } catch (error) {
+    if (error.code === 'EADDRINUSE') throw inUse;
+    console.warn(unguardedWarning(error.code));
+    return null;
+  }
+  return server.unref();
+}
 
 // Configuration restore changes one collection only. Its snapshot never leaves
 // the server; preserve exact old bytes (or absence) if committing fails.

@@ -28,7 +28,7 @@ ${options.hook || ''}`);
       PROXY_BLOCK_PRIVATE: '1', PROXY_ALLOWED_CIDRS: '127.0.0.1/32', CORS_ALLOWED_ORIGINS: '', TRUST_PROXY: '', ...options.env,
     }, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', value => logs += value); child.stderr.on('data', value => logs += value);
-    for (let i = 0; i < 500 && !logs.slice(startAt).includes('TEST_PORT=') && child.exitCode === null; i++) await sleep(10);
+    for (let i = 0; i < 500 && !/TEST_PORT=\d+/.test(logs.slice(startAt)) && child.exitCode === null; i++) await sleep(10);
     const port = logs.slice(startAt).match(/TEST_PORT=(\d+)/)?.[1]; if (!port) throw new Error('Verification API startup failed: ' + logs);
     base = 'http://127.0.0.1:' + port;
   };

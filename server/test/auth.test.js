@@ -56,10 +56,10 @@ test('the bootstrap credential authenticates until a password is stored', async 
   assert.equal(needsPasswordChange(), true, 'no stored credential yet');
   assert.equal(currentUsername(), BOOTSTRAP_USERNAME);
 
-  assert.equal(verifyCredentials(BOOTSTRAP_USERNAME, BOOTSTRAP_PASSWORD), true);
-  assert.equal(verifyCredentials(BOOTSTRAP_USERNAME, 'wrong-password'), false);
-  assert.equal(verifyCredentials('not-admin', BOOTSTRAP_PASSWORD), false);
-  assert.equal(verifyCredentials('', ''), false);
+  assert.equal(await verifyCredentials(BOOTSTRAP_USERNAME, BOOTSTRAP_PASSWORD), true);
+  assert.equal(await verifyCredentials(BOOTSTRAP_USERNAME, 'wrong-password'), false);
+  assert.equal(await verifyCredentials('not-admin', BOOTSTRAP_PASSWORD), false);
+  assert.equal(await verifyCredentials('', ''), false);
 });
 
 test('a freshly issued token verifies', () => {
@@ -114,15 +114,15 @@ test('setPassword rejects a password that is too short or still the bootstrap on
   assert.equal(sameAsBootstrap.ok, false);
 
   // Neither rejection may have replaced the credential.
-  assert.equal(verifyCredentials(BOOTSTRAP_USERNAME, BOOTSTRAP_PASSWORD), true);
+  assert.equal(await verifyCredentials(BOOTSTRAP_USERNAME, BOOTSTRAP_PASSWORD), true);
 });
 
 test('storing a password invalidates the bootstrap credential', async () => {
   const result = await setPassword(REPLACEMENT_PASSWORD);
   assert.equal(result.ok, true);
 
-  assert.equal(verifyCredentials(BOOTSTRAP_USERNAME, REPLACEMENT_PASSWORD), true);
-  assert.equal(verifyCredentials(BOOTSTRAP_USERNAME, BOOTSTRAP_PASSWORD), false);
+  assert.equal(await verifyCredentials(BOOTSTRAP_USERNAME, REPLACEMENT_PASSWORD), true);
+  assert.equal(await verifyCredentials(BOOTSTRAP_USERNAME, BOOTSTRAP_PASSWORD), false);
   assert.equal(needsPasswordChange(), false);
 });
 
@@ -131,4 +131,13 @@ test('storing a password invalidates the bootstrap credential', async () => {
 test('a token issued before the password change no longer verifies', () => {
   assert.equal(verifyToken(bootstrapToken), null);
   assert.ok(verifyToken(issueToken(SESSION_DAYS, false).token), 'a token issued after it does');
+});
+
+// POST /api/auth/login is public. A synchronous scrypt held the event loop for ~36 ms
+// per attempt, stalling every stream the server was proxying while it hashed.
+test('checking a stored password leaves the event loop free', async () => {
+  let loopRan = false;
+  setImmediate(() => { loopRan = true; });
+  assert.equal(await verifyCredentials(BOOTSTRAP_USERNAME, 'wrong-password'), false);
+  assert.equal(loopRan, true, 'other work must run while the hash is computed');
 });
